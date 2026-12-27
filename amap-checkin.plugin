@@ -1,0 +1,22 @@
+#!name = 高德地图签到
+#!desc = 打车福利中心每日签到领里程 + 会员成长值签到。先打开高德地图「打车 → 福利中心」抓取登录信息，再到「我的」点头像旁的会员等级抓取成长值请求，之后每天自动签到。
+#!author = Muse
+#!system = iOS,iPadOS
+#!loon_version = 3.5.1(983)
+#!date = 2026-12-26
+#!tag = 签到,高德地图
+#!type = normal
+
+[Argument]
+capture = switch,true,type=boolean,tag=抓取登录信息,desc=开启后进高德地图对应页面会自动抓取；抓取成功后可关闭
+growth = switch,true,type=boolean,tag=会员成长值签到,desc=同时领取会员成长值，需要先在「我的」会员页抓取一次
+notify = switch,true,type=boolean,tag=签到通知,desc=签到完成后发送通知
+cronTime = input,"10 9 * * *",tag=每日签到时间（cron）
+
+[Script]
+response if ${url} ~= /^https:\/\/m5(-zb)?\.amap\.com\/ws\/yuece\/openapi\/activity\/current\/query/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/amap-checkin.js", {${growth}, ${notify}}) with enable=${capture}, requires_body=true, timeout=30, tag="高德地图抓取"
+request if ${url} ~= /^https:\/\/m5(-zb)?\.amap\.com\/ws\/(vip\/marketing-center\/member-card|user\/mileage\/signin\/calendar|member\/growth-value\/auto\/receive)/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/amap-checkin.js", {${growth}, ${notify}}) with enable=${capture}, requires_body=true, timeout=30, tag="高德地图抓取"
+cron ${cronTime} then script("https://raw.githubusercontent.com/freefishgolden/loon/main/amap-checkin.js", {${growth}, ${notify}}) with timeout=60, tag="高德地图签到"
+
+[Mitm]
+hostname = m5.amap.com, m5-zb.amap.com

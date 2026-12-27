@@ -1,0 +1,25 @@
+#!name = 中国联通净化(Surge改)
+#!desc = Tag36 Surge 模块改 Loon：联通 App 去广告净化。净化开关在 App 内「我的 → 我的订单旁 → 净化设置」。底栏图标 Map Local 替换 Loon 不支持，已舍掉。
+#!author = Tag36 / Muse 适配
+#!system = iOS,iPadOS
+#!loon_version = 3.5.1(983)
+#!date = 2026-12-27
+#!tag = 签到,净化,中国联通
+#!type = normal
+
+[Argument]
+checkin_time = input,"15 8 * * *",tag=签到时间（cron）
+
+[Rule]
+DOMAIN,smartad.10010.com,REJECT
+DOMAIN,playback.newbuy.chinaunicom.cn,REJECT
+
+[Rewrite]
+^https://img\.client\.10010\.com/homepopup/index\.html reject
+
+[Script]
+response if ${url} ~= /^https:\/\/(img\.client\.10010\.com\/(homejingxuan12|myinfo12)\/index\.html(\?|$)|m\.client\.10010\.com\/(mobileService\/customer\/(accountListData|getclientconfig)\.htm(\?|$)|mobileService\/activity\/homePopUpActivityNew\.htm(\?|$)|clientIndex\/api\/v1\/index\/(queryIndexCfig|queryIndexExclusiveOffers|queryOMO|queryIndexWaterfall)\/|clientIndex\/homefusion\/fuInter(\?|$)|clientIndex\/v1\/api\/(navHome|query517Active|serviceReminder)(\?|$)|mobileserviceNine\/api\/v1\/(index\/queryCfig|homeService\/getServiceHomeMarketingBits)(\?|$)|mobileserviceimportant\/customer\/querySmartServicekhd\.htm(\?|$)|getDataFromService\?.*methodType=topAdGet|search_service\/search\/searchScrollWord(\?|$)|clientMyPage\/v1\/api\/(getMyUnicomDate|newUserInfo|precisionKeyAndActivity|myPoints|aggregateFloorConfig|getDeviceInfo|myColorfulRingtone|myRecommend|copywritingAdvertisement|myWallet)(\?|$))|activity\.10010\.com\/activityRecharge2026\/pop\/queryPopInfo(\?|$))/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/unicom-ad-clean-loon.js") with enable=true, requires_body=true, timeout=30, tag="联通净化"
+request if ${url} ~= /^https:\/\/img\.client\.10010\.com\/unicompure\/(save|reset|clear_sign)(\?|$)/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/unicom-ad-clean-loon.js") with enable=true, requires_body=true, timeout=10, tag="联通净化设置"
+
+[Mitm]
+hostname = m.client.10010.com, img.client.10010.com, activity.10010.com, act.10010.com, loginxx.10010.com
