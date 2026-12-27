@@ -1,0 +1,19 @@
+#!name = WeTalk签到(QX改)
+#!desc = ZenmoFeiShi QX 版 wetalk.js v1.0.1 改 Loon 兼容层：每日签到 + 5 次视频奖励。先打开 WeTalk App 进余额/个人页抓取 CK，之后每天自动跑。
+#!author = TG@ZenMoFiShi / Muse 适配
+#!system = iOS,iPadOS
+#!loon_version = 3.5.1(983)
+#!date = 2026-12-27
+#!tag = 签到,WeTalk
+#!type = normal
+
+[Argument]
+checkin_time = input,"55 8 * * *",tag=签到时间（cron）
+
+[Script]
+request if ${url} ~= /^https:\/\/api\.wetalkapp\.com\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/wetalk-loon.js") with enable=true, timeout=30, tag="WeTalk抓取"
+response if ${url} ~= /^https:\/\/api\.wetalkapp\.com\/app\/getInviteCode/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/wetalk-loon.js") with enable=true, requires_body=true, timeout=30, tag="WeTalk抓取"
+cron ${checkin_time} then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/wetalk-loon.js") with timeout=300, tag="WeTalk签到"
+
+[Mitm]
+hostname = api.wetalkapp.com
