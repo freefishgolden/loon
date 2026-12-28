@@ -527,8 +527,7 @@ function cmccEnsureBase(st) {
     return b;
 }
 
-function cmccMintAllowed(st) { return false; // autoLogin mint disabled by user choice
-    if (false) {
+function cmccMintAllowed(st) { // autoLogin mint enabled 2026-12-28 by user choice
     var tpl = null;
     try { tpl = JSON.parse(st.tpl || "{}"); } catch (e) { tpl = null; }
     if (!tpl || !st.xk) return false;
@@ -537,7 +536,6 @@ function cmccMintAllowed(st) { return false; // autoLogin mint disabled by user 
         if (dec !== String(tpl.tel)) return false;
     }
     return true;
-    }
 }
 
 async function cmccGetLoginPage(st) {

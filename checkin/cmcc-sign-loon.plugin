@@ -1,5 +1,5 @@
 #!name = 中国移动签到(QX改)
-#!desc = ZenmoFeiShi QX 版 cmcc_sign.js v1.0.1 改 Loon 兼容层试跑；autoLogin 自动续票已禁用，只用 appTokenLogin 票据。先打开中国移动 App「我的 → 签到领流量」抓取，再手动试跑。
+#!desc = ZenmoFeiShi QX 版 cmcc_sign.js v1.0.1 改 Loon 兼容层试跑；autoLogin 自动续票已启用（2026-12-28 用户批准，含风控退避）。先打开中国移动 App「我的 → 签到领流量」抓取，再手动试跑。
 #!author = TG@ZenMoFiShi / Muse 适配
 #!system = iOS,iPadOS
 #!loon_version = 3.5.1(983)
@@ -15,7 +15,9 @@ request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdhub\/api\/mark\//i then scri
 response if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdhub\/qwhdmark\//i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/cmcc-sign-loon.js") with enable=true, timeout=30, tag="中国移动抓取"
 request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/cmcc-sign-loon.js") with enable=true, requires_body=true, timeout=30, tag="中国移动抓取"
 response if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/cmcc-sign-loon.js") with enable=true, requires_body=true, timeout=30, tag="中国移动抓取"
+request if ${url} ~= /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/LN\/.+autoLogin/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/cmcc-sign-loon.js") with enable=true, requires_body=true, timeout=30, tag="中国移动抓取"
+response if ${url} ~= /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/LN\/.+autoLogin/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/cmcc-sign-loon.js") with enable=true, requires_body=true, timeout=30, tag="中国移动抓取"
 cron ${checkin_time} then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/cmcc-sign-loon.js") with timeout=120, tag="中国移动签到"
 
 [Mitm]
-hostname = wx.10086.cn
+hostname = wx.10086.cn, client.app.coc.10086.cn
