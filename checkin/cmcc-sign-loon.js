@@ -1,13 +1,26 @@
-// Loon compat shim for QX script (adapted 2026-12-27, autoLogin mint disabled)
-var $task = { fetch: function (o) { return new Promise(function (resolve, reject) {
-  var method = (o.method || "GET").toLowerCase();
-  var opts = { url: o.url, headers: o.headers || {}, timeout: 20000 };
-  if (o.body !== undefined) opts.body = o.body;
-  $httpClient[method](opts, function (err, resp, data) {
-    if (err) reject(new Error(String(err)));
-    else resolve({ statusCode: resp.status, headers: resp.headers || {}, body: data || "" });
-  });
-}); } };
+// Loon compat shim for QX script (adapted 2026-12-27, autoLogin mint enabled 2026-12-28)
+// 2026-12-29: network retry — morning run failed on DNS timeouts while VPN/DNS was
+// still settling after restart; a plain network error must not be reported as CK expiry.
+var $task = { fetch: function (o) {
+  var attempt = 0;
+  function once() { return new Promise(function (resolve, reject) {
+    var method = (o.method || "GET").toLowerCase();
+    var opts = { url: o.url, headers: o.headers || {}, timeout: 20000 };
+    if (o.body !== undefined) opts.body = o.body;
+    $httpClient[method](opts, function (err, resp, data) {
+      if (err) reject(new Error("网络错误: " + String(err)));
+      else resolve({ statusCode: resp.status, headers: resp.headers || {}, body: data || "" });
+    });
+  }); }
+  function go() {
+    return once().catch(function (e) {
+      attempt++;
+      if (attempt > 2) throw e;
+      return new Promise(function (r) { setTimeout(r, attempt * 4000); }).then(go);
+    });
+  }
+  return go();
+} };
 var $prefs = {
   valueForKey: function (k) { return $persistentStore.read(k); },
   setValueForKey: function (v, k) { return $persistentStore.write(v, k); }
@@ -808,7 +821,12 @@ async function cmccTask() {
     }
 
     var stResp = await status();
-    if (stResp && stResp.code === "__ERR__") throw new Error("查询签到状态失败：" + cmccMarkError(stResp));
+    if (stResp && stResp.code === "__ERR__") {
+        cmccLog("查询签到状态网络错误，等待后重试一次");
+        await cmccSleep(6000);
+        stResp = await status();
+    }
+    if (stResp && stResp.code === "__ERR__") throw new Error("网络错误，查询签到状态失败：" + cmccMarkError(stResp));
     if (!stResp || stResp.code !== "SUCCESS") {
         if (!refreshed) {
             cmccLog("现有 CK 失效，刷新 CK 后重试");
@@ -901,7 +919,9 @@ if (typeof $request === "undefined" && typeof $response === "undefined") {
     cmccTask().catch(function (err) {
         var msg = cmccError(err);
         cmccLog("任务失败：" + msg);
-        if (/CK|登录|会话|sid|风控|模板|App/.test(msg)) {
+        if (/网络错误/.test(msg)) {
+            cmccNotify("网络错误，未签到", msg.slice(0, 160) + "\n多为 VPN/DNS 未就绪，稍后手动重跑即可，CK 未必失效");
+        } else if (/CK|登录|会话|sid|风控|模板|App/.test(msg)) {
             cmccNotify("CK 已失效，请重新获取", msg + "\n请打开中国移动 App → 我的 → 签到有礼 进入签到页一次");
         } else {
             cmccNotify("签到失败", msg.slice(0, 160));
