@@ -12,7 +12,9 @@
  * 凭据只保存在本机 $persistentStore，只发送给 m5.amap.com。
  *
  * 接口与活动参数参考公开抓包整理（MaYIHEI/paperclip，MIT）。
- * 活动 ID 换期后签到查询会失败，届时需要更新 ACT_ID / PLAY_ID。
+ * 活动 ID 从 activity/current/query 响应自动提取并保存在本机，
+ * 换期后进一次「福利中心」即可更新；未抓到时回退到下面的写死值。
+ * 福利中心签到失败不会中断成长值签到与里程余额查询，通知会汇总。
  */
 
 "use strict";
@@ -21,7 +23,9 @@
 
 const STORE_COOKIE = "amap_checkin_cookie"; // {sessionid, adiu, userId, t}
 const STORE_REPLAY = "amap_checkin_replay"; // {card, calendar, growth}
+const STORE_ACTIVITY = "amap_checkin_activity"; // {actID, playID, t}
 const API_BASE = "https://m5.amap.com/ws/";
+// 写死值仅作回退：优先使用抓取到的当期活动 ID
 const ACT_ID = "5DRBxfzndQq";
 const PLAY_ID = "5DRBxfFiaXN";
 const CHANNEL = "amap";
@@ -112,6 +116,135 @@ function findField(obj, names, depth) {
   return "";
 }
 
+/* ---------------- 抓取：当期活动 ID ---------------- */
+
+function currentActivity() {
+  const saved = readJSON(STORE_ACTIVITY);
+  if (saved && saved.actID && saved.playID) {
+    return { actID: String(saved.actID), playID: String(saved.playID) };
+  }
+  return { actID: ACT_ID, playID: PLAY_ID };
+}
+
+function firstString(obj, names) {
+  for (const name of names) {
+    const v = obj[name];
+    if (typeof v === "string" && v) return v;
+    if (typeof v === "number" && v) return String(v);
+  }
+  return "";
+}
+
+// 递归收集 actID/playID 候选，按与每日签到的相关性打分
+function collectActivityCandidates(obj, depth, inherited, out) {
+  if (!obj || typeof obj !== "object" || depth > 6) return;
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      collectActivityCandidates(item, depth + 1, inherited, out);
+    }
+    return;
+  }
+  const actID =
+    firstString(obj, ["actID", "actId", "activityId", "activityID"]) ||
+    inherited.actID;
+  let playID =
+    firstString(obj, ["playID", "playId", "play_id"]) || inherited.playID;
+  if (!playID && typeof obj.playIDs === "string" && obj.playIDs) {
+    playID = obj.playIDs.split(",")[0];
+  }
+  let score = 0;
+  const typeText = [
+    obj.playType,
+    obj.playTypes,
+    obj.type,
+    obj.bizType,
+    obj.name,
+    obj.title,
+    obj.playName,
+  ]
+    .filter((v) => typeof v === "string")
+    .join(" ");
+  if (/dailySign/i.test(typeText)) score += 10;
+  if (/签到/.test(typeText)) score += 5;
+  if (obj.signList || obj.signTerm !== undefined) score += 8;
+  if (actID && playID) score += 2;
+  if (score > 0 && (actID || playID)) {
+    out.push({ actID: actID, playID: playID, score: score });
+  }
+  const next = { actID: actID, playID: playID };
+  for (const key of Object.keys(obj)) {
+    collectActivityCandidates(obj[key], depth + 1, next, out);
+  }
+}
+
+// 只记录字段名结构（不记录值），字段未知时供排查
+function structureKeys(obj, depth) {
+  if (!obj || typeof obj !== "object" || depth > 3) return null;
+  if (Array.isArray(obj)) {
+    return obj.length ? [structureKeys(obj[0], depth + 1)] : [];
+  }
+  const out = {};
+  for (const key of Object.keys(obj).slice(0, 40)) {
+    const v = obj[key];
+    out[key] =
+      v && typeof v === "object" ? structureKeys(v, depth + 1) : typeof v;
+  }
+  return out;
+}
+
+function captureActivity(body) {
+  // 先看请求 URL/Body 里有没有明文 actID/playID
+  const rawRequest =
+    (($request && $request.url) || "") +
+    "&" +
+    (typeof $request.body === "string" ? $request.body : "");
+  const fromRequest = (name) => {
+    const m = rawRequest.match(
+      new RegExp("[?&]" + name + "=([A-Za-z0-9_-]{6,})", "i")
+    );
+    return m ? decodeURIComponent(m[1]) : "";
+  };
+  let actID = fromRequest("actID");
+  let playID = fromRequest("playID");
+
+  if ((!actID || !playID) && body && typeof body === "object") {
+    const candidates = [];
+    collectActivityCandidates(body, 0, { actID: "", playID: "" }, candidates);
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates.find((c) => c.actID && c.playID);
+    if (best) {
+      actID = actID || best.actID;
+      playID = playID || best.playID;
+    } else {
+      // 没有成对候选时，退而取最高分的单边值拼凑
+      const withAct = candidates.find((c) => c.actID);
+      const withPlay = candidates.find((c) => c.playID);
+      actID = actID || (withAct && withAct.actID) || "";
+      playID = playID || (withPlay && withPlay.playID) || "";
+    }
+  }
+
+  if (!actID || !playID) {
+    const debug = {
+      t: Date.now(),
+      hasActID: !!actID,
+      hasPlayID: !!playID,
+      structure: structureKeys(body, 0),
+    };
+    writeJSON("amap_checkin_activity_debug", debug);
+    log("活动 ID 未抓全（已记录字段结构）：" + JSON.stringify(debug));
+    return;
+  }
+  const prev = readJSON(STORE_ACTIVITY);
+  if (prev && prev.actID === actID && prev.playID === playID) {
+    log("活动 ID 未变化");
+    return;
+  }
+  writeJSON(STORE_ACTIVITY, { actID: actID, playID: playID, t: Date.now() });
+  log("已保存当期活动 ID");
+  notify("✅ 活动 ID 已更新", "福利中心当期活动已抓取，之后自动签到");
+}
+
 function captureCookie() {
   const headers = $request.headers || {};
   let sessionid = headerValue(headers, "sessionid");
@@ -121,6 +254,12 @@ function captureCookie() {
   }
   const rawBody = typeof $response.body === "string" ? $response.body : "";
   const body = parseJSON(rawBody);
+  // 无论登录信息是否变化，都尝试提取当期活动 ID
+  try {
+    captureActivity(body);
+  } catch (e) {
+    log("抓取活动 ID 异常：" + e);
+  }
   const userId = findField(body, ["uid", "userId", "user_id"], 0);
   const adiu = findField(body, ["adiu", "diu"], 0);
   if (!sessionid) {
@@ -267,7 +406,7 @@ function dacheApi(cookie, path, extra) {
     xck_channel: "default",
   });
   const payload = Object.assign({}, extra, {
-    actID: ACT_ID,
+    actID: currentActivity().actID,
     adCode: "",
     adiu: cookie.adiu,
     bizVersion: "080700",
@@ -319,120 +458,146 @@ function isAuthFailure(json) {
 /* ---------------- 签到主流程 ---------------- */
 
 async function checkin() {
-  const cookie = readJSON(STORE_COOKIE);
-  if (!cookie || !cookie.sessionid) {
-    notify(
-      "🚫 还没有登录信息",
-      "打开高德地图 App → 打车 →「福利中心」，抓取成功后再运行"
-    );
-    return;
-  }
-
-  const show = await dacheApi(cookie, "car-place/show", {
-    playIDs: PLAY_ID,
-    playTypes: "dailySign",
-  });
-  if (!show) {
-    notify("❌ 签到查询无响应", "网络可能不通，稍后再试");
-    return;
-  }
-  if (String(show.code) !== "1") {
-    if (isAuthFailure(show)) {
-      notify("🚫 登录已失效", "重新打开高德地图 → 打车 →「福利中心」抓取");
-    } else {
-      notify("❌ 签到查询失败", show.message || "code=" + show.code);
-    }
-    return;
-  }
-
-  const daily =
-    show.data && show.data.playMap && show.data.playMap.dailySign;
-  const parts = beijingParts(Date.now());
-  const todayText = parts.month + "月" + parts.day + "日";
-  const today =
-    daily && (daily.signList || []).find((item) => item.date === todayText);
-  if (!daily || !today) {
-    notify("❌ 没找到今日签到", "活动可能已换期，需要更新插件的活动 ID");
-    return;
-  }
-
   const lines = [];
+  let partial = false;
   let gained = 0;
-  let continuousDays = daily.continuousDays;
 
-  if (today.isSign === 1) {
-    lines.push("每日签到：今日已签");
-  } else {
-    const result = await dacheApi(cookie, "alice/activity/daily_sign/do_sign", {
-      div: "",
-      playID: PLAY_ID,
-      signDay: today.day,
-      signTerm: daily.signTerm,
-      signType: "1",
-    });
-    if (
-      result &&
-      String(result.code) === "1" &&
-      result.data &&
-      result.data.signResult === 1
-    ) {
-      gained = (result.data.award && result.data.award.amount) || 0;
-      continuousDays = result.data.continuousDays || continuousDays;
-      lines.push("每日签到：+" + gained + " 里程");
+  // 1) 福利中心每日签到：失败只记录，不中断后续成长值/里程
+  try {
+    const cookie = readJSON(STORE_COOKIE);
+    if (!cookie || !cookie.sessionid) {
+      partial = true;
+      lines.push(
+        "每日签到：还没有登录信息，打开高德 → 打车 →「福利中心」抓取"
+      );
     } else {
-      const why = !result
-        ? "无响应"
-        : isAuthFailure(result)
-          ? "登录已失效，请重新抓取"
-          : result.message || "code=" + result.code;
-      notify("❌ 签到失败", why);
-      return;
+      const activity = currentActivity();
+      const show = await dacheApi(cookie, "car-place/show", {
+        playIDs: activity.playID,
+        playTypes: "dailySign",
+      });
+      if (!show) {
+        partial = true;
+        lines.push("每日签到：查询无响应，网络可能不通");
+      } else if (String(show.code) !== "1") {
+        partial = true;
+        lines.push(
+          isAuthFailure(show)
+            ? "每日签到：登录已失效，重新打开高德 → 打车 →「福利中心」抓取"
+            : "每日签到：查询失败 " + (show.message || "code=" + show.code)
+        );
+      } else {
+        const daily =
+          show.data && show.data.playMap && show.data.playMap.dailySign;
+        const parts = beijingParts(Date.now());
+        const todayText = parts.month + "月" + parts.day + "日";
+        const today =
+          daily &&
+          (daily.signList || []).find((item) => item.date === todayText);
+        if (!daily || !today) {
+          partial = true;
+          lines.push(
+            "每日签到：没找到今日签到，活动可能已换期，进一次打车「福利中心」刷新活动 ID"
+          );
+        } else if (today.isSign === 1) {
+          lines.push("每日签到：今日已签");
+          if (daily.continuousDays) {
+            lines.push("连续签到：" + daily.continuousDays + " 天");
+          }
+        } else {
+          const result = await dacheApi(
+            cookie,
+            "alice/activity/daily_sign/do_sign",
+            {
+              div: "",
+              playID: activity.playID,
+              signDay: today.day,
+              signTerm: daily.signTerm,
+              signType: "1",
+            }
+          );
+          if (
+            result &&
+            String(result.code) === "1" &&
+            result.data &&
+            result.data.signResult === 1
+          ) {
+            gained = (result.data.award && result.data.award.amount) || 0;
+            lines.push("每日签到：+" + gained + " 里程");
+            const continuousDays =
+              result.data.continuousDays || daily.continuousDays;
+            if (continuousDays) {
+              lines.push("连续签到：" + continuousDays + " 天");
+            }
+          } else {
+            partial = true;
+            const why = !result
+              ? "无响应"
+              : isAuthFailure(result)
+                ? "登录已失效，请重新抓取"
+                : result.message || "code=" + result.code;
+            lines.push("每日签到：签到失败 " + why);
+          }
+        }
+      }
     }
+  } catch (e) {
+    partial = true;
+    lines.push("每日签到：运行异常 " + String(e).slice(0, 100));
   }
-  if (continuousDays) lines.push("连续签到：" + continuousDays + " 天");
 
   const saved = readJSON(STORE_REPLAY) || {};
-  let partial = false;
 
-  // 会员成长值：先看签到日历确认今日状态，再领取
+  // 2) 会员成长值：先看签到日历确认今日状态，再领取
   if (OPT_GROWTH) {
-    if (saved.calendar || saved.growth) {
-      const calendar = saved.calendar ? await replay(saved.calendar) : null;
-      const growth = saved.growth ? await replay(saved.growth) : null;
-      const calData =
-        calendar && String(calendar.code) === "1" ? calendar.data : null;
-      const growthValue =
-        growth && String(growth.code) === "1" && growth.data
-          ? growth.data.growth_value || 0
-          : null;
-      if (calData && calData.today_signed && growthValue !== null) {
+    try {
+      if (saved.calendar || saved.growth) {
+        const calendar = saved.calendar ? await replay(saved.calendar) : null;
+        const growth = saved.growth ? await replay(saved.growth) : null;
+        const calData =
+          calendar && String(calendar.code) === "1" ? calendar.data : null;
+        const growthValue =
+          growth && String(growth.code) === "1" && growth.data
+            ? growth.data.growth_value || 0
+            : null;
+        if (calData && calData.today_signed && growthValue !== null) {
+          lines.push(
+            "成长值：已签（连签 " +
+              calData.continuity_days +
+              " 天）" +
+              (growthValue ? "，领取 +" + growthValue : "")
+          );
+        } else {
+          partial = true;
+          lines.push(
+            "成长值：没完成，打开「我的」点头像旁的会员等级刷新抓取"
+          );
+        }
+      } else {
+        lines.push("成长值：未抓取，打开「我的」点头像旁的会员等级即可");
+      }
+    } catch (e) {
+      partial = true;
+      lines.push("成长值：运行异常 " + String(e).slice(0, 100));
+    }
+  }
+
+  // 3) 里程余额
+  if (saved.card) {
+    try {
+      const card = await replay(saved.card);
+      const cardData = card && String(card.code) === "1" ? card.data : null;
+      if (cardData) {
         lines.push(
-          "成长值：已签（连签 " +
-            calData.continuity_days +
-            " 天）" +
-            (growthValue ? "，领取 +" + growthValue : "")
+          (cardData.memberTitle || "会员") + " · 里程余额 " + cardData.mileage
         );
       } else {
         partial = true;
-        lines.push(
-          "成长值：没完成，打开「我的」点头像旁的会员等级刷新抓取"
-        );
+        lines.push("里程余额：请求已过期，进一次打车「福利中心」刷新");
       }
-    } else {
-      lines.push("成长值：未抓取，打开「我的」点头像旁的会员等级即可");
-    }
-  }
-
-  // 里程余额
-  if (saved.card) {
-    const card = await replay(saved.card);
-    const cardData = card && String(card.code) === "1" ? card.data : null;
-    if (cardData) {
-      lines.push(
-        (cardData.memberTitle || "会员") + " · 里程余额 " + cardData.mileage
-      );
-    } else {
-      lines.push("里程余额：请求已过期，进一次打车「福利中心」刷新");
+    } catch (e) {
+      partial = true;
+      lines.push("里程余额：运行异常 " + String(e).slice(0, 100));
     }
   }
 
