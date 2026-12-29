@@ -189,7 +189,11 @@ function structureKeys(obj, depth) {
   for (const key of Object.keys(obj).slice(0, 40)) {
     const v = obj[key];
     out[key] =
-      v && typeof v === "object" ? structureKeys(v, depth + 1) : typeof v;
+      v && typeof v === "object"
+        ? structureKeys(v, depth + 1)
+        : typeof v === "string"
+          ? "string(" + v.length + ")"
+          : typeof v;
   }
   return out;
 }
@@ -213,6 +217,18 @@ function captureActivity(body) {
   let actID = fromRequest("actID");
   let playID = fromRequest("playID");
 
+  // car-place/show 响应：data.playMap.dailySign 里是当期每日签到玩法
+  const daily =
+    body && body.data && body.data.playMap && body.data.playMap.dailySign;
+  if (daily && typeof daily === "object") {
+    playID =
+      playID || firstString(daily, ["playID", "playId", "id"]);
+    actID =
+      actID ||
+      firstString(body.data, ["actID", "actId", "activityId"]) ||
+      firstString(daily, ["actID", "actId", "activityId"]);
+  }
+
   if ((!actID || !playID) && body && typeof body === "object") {
     const candidates = [];
     collectActivityCandidates(body, 0, { actID: "", playID: "" }, candidates);
@@ -231,14 +247,19 @@ function captureActivity(body) {
   }
 
   if (!actID && !playID) {
+    const prevDebug = readJSON("amap_checkin_activity_debug");
     const debug = {
       t: Date.now(),
       hasActID: false,
       hasPlayID: false,
+      url: (($request && $request.url) || "").split("?")[0],
       structure: structureKeys(body, 0),
     };
     writeJSON("amap_checkin_activity_debug", debug);
     log("活动 ID 未抓到（已记录字段结构）：" + JSON.stringify(debug));
+    if (!prevDebug || Date.now() - (prevDebug.t || 0) > 10 * 60 * 1000) {
+      notify("⚠️ 活动 ID 没抓到", "福利中心响应里没有可用的活动 ID，已记录字段结构待排查");
+    }
     return;
   }
   const prev = readJSON(STORE_ACTIVITY) || {};
@@ -271,6 +292,8 @@ function captureCookie() {
   } catch (e) {
     log("抓取活动 ID 异常：" + e);
   }
+  // car-place/show 只用于提取当期活动 ID/玩法 ID，不抓登录信息
+  if (/\/car-place\/show/i.test(($request && $request.url) || "")) return;
   const userId = findField(body, ["uid", "userId", "user_id"], 0);
   const adiu = findField(body, ["adiu", "diu"], 0);
   if (!sessionid) {
