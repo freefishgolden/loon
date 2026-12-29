@@ -119,11 +119,11 @@ function findField(obj, names, depth) {
 /* ---------------- 抓取：当期活动 ID ---------------- */
 
 function currentActivity() {
-  const saved = readJSON(STORE_ACTIVITY);
-  if (saved && saved.actID && saved.playID) {
-    return { actID: String(saved.actID), playID: String(saved.playID) };
-  }
-  return { actID: ACT_ID, playID: PLAY_ID };
+  const saved = readJSON(STORE_ACTIVITY) || {};
+  return {
+    actID: saved.actID ? String(saved.actID) : ACT_ID,
+    playID: saved.playID ? String(saved.playID) : PLAY_ID,
+  };
 }
 
 function firstString(obj, names) {
@@ -168,7 +168,9 @@ function collectActivityCandidates(obj, depth, inherited, out) {
   if (/签到/.test(typeText)) score += 5;
   if (obj.signList || obj.signTerm !== undefined) score += 8;
   if (actID && playID) score += 2;
-  if (score > 0 && (actID || playID)) {
+  // activity/current/query 响应只有 content.actId、无签到关键词，
+  // 单边候选也保留（score 0 排最后），靠排序优先成对/高分候选
+  if (actID || playID) {
     out.push({ actID: actID, playID: playID, score: score });
   }
   const next = { actID: actID, playID: playID };
@@ -199,9 +201,13 @@ function captureActivity(body) {
     "&" +
     (typeof $request.body === "string" ? $request.body : "");
   const fromRequest = (name) => {
-    const m = rawRequest.match(
-      new RegExp("[?&]" + name + "=([A-Za-z0-9_-]{6,})", "i")
-    );
+    const m =
+      rawRequest.match(
+        new RegExp("[?&]" + name + "=([A-Za-z0-9_-]{6,})", "i")
+      ) ||
+      rawRequest.match(
+        new RegExp('"' + name + '"\\s*:\\s*"([A-Za-z0-9_-]{6,})"', "i")
+      );
     return m ? decodeURIComponent(m[1]) : "";
   };
   let actID = fromRequest("actID");
@@ -224,24 +230,29 @@ function captureActivity(body) {
     }
   }
 
-  if (!actID || !playID) {
+  if (!actID && !playID) {
     const debug = {
       t: Date.now(),
-      hasActID: !!actID,
-      hasPlayID: !!playID,
+      hasActID: false,
+      hasPlayID: false,
       structure: structureKeys(body, 0),
     };
     writeJSON("amap_checkin_activity_debug", debug);
-    log("活动 ID 未抓全（已记录字段结构）：" + JSON.stringify(debug));
+    log("活动 ID 未抓到（已记录字段结构）：" + JSON.stringify(debug));
     return;
   }
-  const prev = readJSON(STORE_ACTIVITY);
-  if (prev && prev.actID === actID && prev.playID === playID) {
+  const prev = readJSON(STORE_ACTIVITY) || {};
+  const next = {
+    actID: actID || prev.actID || "",
+    playID: playID || prev.playID || "",
+    t: Date.now(),
+  };
+  if (prev.actID === next.actID && prev.playID === next.playID) {
     log("活动 ID 未变化");
     return;
   }
-  writeJSON(STORE_ACTIVITY, { actID: actID, playID: playID, t: Date.now() });
-  log("已保存当期活动 ID");
+  writeJSON(STORE_ACTIVITY, next);
+  log("已保存当期活动 ID（playID " + (next.playID ? "已抓到" : "待签到时发现") + "）");
   notify("✅ 活动 ID 已更新", "福利中心当期活动已抓取，之后自动签到");
 }
 
@@ -487,13 +498,54 @@ async function checkin() {
             : "每日签到：查询失败 " + (show.message || "code=" + show.code)
         );
       } else {
-        const daily =
+        let daily =
           show.data && show.data.playMap && show.data.playMap.dailySign;
         const parts = beijingParts(Date.now());
         const todayText = parts.month + "月" + parts.day + "日";
-        const today =
+        let today =
           daily &&
           (daily.signList || []).find((item) => item.date === todayText);
+        if (!daily || !today) {
+          // 活动换期后 playID 可能已变：不带 playIDs 再查一次自动发现
+          const retry = await dacheApi(cookie, "car-place/show", {
+            playIDs: "",
+            playTypes: "dailySign",
+          });
+          const retryDaily =
+            retry &&
+            String(retry.code) === "1" &&
+            retry.data &&
+            retry.data.playMap &&
+            retry.data.playMap.dailySign;
+          const retryToday =
+            retryDaily &&
+            (retryDaily.signList || []).find(
+              (item) => item.date === todayText
+            );
+          writeJSON("amap_checkin_activity_debug", {
+            t: Date.now(),
+            stage: "show-retry",
+            showKeys: structureKeys(show.data, 0),
+            retryCode: retry && retry.code,
+            retryKeys: structureKeys(retry && retry.data, 0),
+          });
+          if (retryDaily && retryToday) {
+            daily = retryDaily;
+            today = retryToday;
+            const foundPlayID =
+              firstString(daily, ["playID", "playId", "id"]) || "";
+            if (foundPlayID && foundPlayID !== activity.playID) {
+              activity.playID = foundPlayID;
+              const savedAct = readJSON(STORE_ACTIVITY) || {};
+              writeJSON(STORE_ACTIVITY, {
+                actID: savedAct.actID || activity.actID,
+                playID: foundPlayID,
+                t: Date.now(),
+              });
+              log("已自动发现当期 playID 并保存");
+            }
+          }
+        }
         if (!daily || !today) {
           partial = true;
           lines.push(
