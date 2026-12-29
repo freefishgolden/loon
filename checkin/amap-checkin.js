@@ -525,6 +525,10 @@ async function checkin() {
           writeJSON("amap_checkin_activity_debug", {
             t: Date.now(),
             stage: "show-retry",
+            actName: show.data && show.data.actName,
+            startTime: show.data && show.data.startTime,
+            endTime: show.data && show.data.endTime,
+            result: show.data && show.data.result,
             showKeys: structureKeys(show.data, 0),
             retryCode: retry && retry.code,
             retryKeys: structureKeys(retry && retry.data, 0),
