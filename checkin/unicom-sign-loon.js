@@ -1,4 +1,4 @@
-// Loon adaptation of Tag36 Surge unicom_sign.js v1.0.5 (sign-in only, 2026-12-27)
+// Loon adaptation of Tag36 Surge unicom_sign.js v1.0.6 (sign-in only, 2026-12-27)
 var $argument = "EnableSign=true&SignCapture=true";
 /*
  * 中国联通自动签到脚本 (Surge)
@@ -445,14 +445,27 @@ async function runAccount(acc, index) {
   let contData = contJson.data;
   const todaySigned = String(contData.todayIsSignIn || "").toLowerCase() === "y";
 
-  // 3. 若未签到，执行每日签到
+  // 3. 若未签到，执行每日签到（官方前端 channelFlag 为 undefined 会被 qs.stringify 省略，传空值会触发后端正则校验）
   if (!todaySigned) {
-    const signRes = await httpRequest("POST", {
+    let signRes = await httpRequest("POST", {
       url: "https://activity.10010.com/sixPalaceGridTurntableLottery/signin/daySign",
       headers: buildSignHeaders(acc, true),
-      body: "channelFlag=&shareCl=&shareCode=",
+      body: "shareCl=&shareCode=",
     });
-    const signJson = safeParse(signRes.body);
+    let signJson = safeParse(signRes.body);
+    if (
+      !signRes.err &&
+      isPlainObj(signJson) &&
+      signJson.code !== "0000" &&
+      /必须包含字母/.test(String(signJson.desc || signJson.msg || ""))
+    ) {
+      signRes = await httpRequest("POST", {
+        url: "https://activity.10010.com/sixPalaceGridTurntableLottery/signin/daySign",
+        headers: buildSignHeaders(acc, true),
+        body: "",
+      });
+      signJson = safeParse(signRes.body);
+    }
     if (!signRes.err && isPlainObj(signJson) && signJson.code === "0000") {
       const sd = signJson.data || {};
       const prizeText = [sd.prizeCount, sd.prizeName].filter(Boolean).join("") || "奖励已到账";
