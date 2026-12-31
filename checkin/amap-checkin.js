@@ -229,20 +229,35 @@ function captureActivity(body) {
       firstString(daily, ["actID", "actId", "activityId"]);
   }
 
+  const isShow = /\/car-place\/show/i.test(($request && $request.url) || "");
+  if (isShow && !daily) {
+    // show 响应里没有 dailySign 玩法时不保存任何 ID：
+    // 此前抓到的活动/玩法对不上每日签到，查询返回空 playMap。
+    const playMap =
+      body && body.data && body.data.playMap ? body.data.playMap : null;
+    writeJSON("amap_checkin_activity_debug", {
+      t: Date.now(),
+      stage: "capture-show-no-daily",
+      playMapKeys: playMap ? Object.keys(playMap) : null,
+      dataKeys: body && body.data ? Object.keys(body.data) : null,
+      actName: body && body.data ? body.data.actName : null,
+    });
+    log("show 响应无 dailySign，未更新活动 ID，已记录结构");
+    return;
+  }
   if ((!actID || !playID) && body && typeof body === "object") {
     const candidates = [];
     collectActivityCandidates(body, 0, { actID: "", playID: "" }, candidates);
     candidates.sort((a, b) => b.score - a.score);
-    const best = candidates.find((c) => c.actID && c.playID);
+    // 只接受与每日签到明确相关的成对候选，避免抓到抽奖等其他玩法
+    const best = candidates.find((c) => c.actID && c.playID && c.score >= 10);
     if (best) {
       actID = actID || best.actID;
       playID = playID || best.playID;
-    } else {
-      // 没有成对候选时，退而取最高分的单边值拼凑
+    } else if (!isShow) {
+      // activity/current/query 只有 actId：只更新活动，玩法待签到时发现
       const withAct = candidates.find((c) => c.actID);
-      const withPlay = candidates.find((c) => c.playID);
       actID = actID || (withAct && withAct.actID) || "";
-      playID = playID || (withPlay && withPlay.playID) || "";
     }
   }
 
@@ -265,7 +280,8 @@ function captureActivity(body) {
   const prev = readJSON(STORE_ACTIVITY) || {};
   const next = {
     actID: actID || prev.actID || "",
-    playID: playID || prev.playID || "",
+    // 活动换了就清掉旧玩法，避免新活动配旧 playID 查询为空
+    playID: playID || (actID && actID !== prev.actID ? "" : prev.playID || ""),
     t: Date.now(),
   };
   if (prev.actID === next.actID && prev.playID === next.playID) {
@@ -552,9 +568,9 @@ async function checkin() {
             startTime: show.data && show.data.startTime,
             endTime: show.data && show.data.endTime,
             result: show.data && show.data.result,
-            showKeys: structureKeys(show.data, 0),
+            showKeys: structureKeys(show.data, 2),
             retryCode: retry && retry.code,
-            retryKeys: structureKeys(retry && retry.data, 0),
+            retryKeys: structureKeys(retry && retry.data, 2),
           });
           if (retryDaily && retryToday) {
             daily = retryDaily;
