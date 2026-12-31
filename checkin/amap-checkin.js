@@ -592,12 +592,12 @@ async function checkin() {
         if (!daily || !today) {
           partial = true;
           lines.push(
-            "每日签到：没找到今日签到，活动可能已换期，进一次打车「福利中心」刷新活动 ID"
+            "福利中心每日签到：没找到今日签到，活动可能已换期，进一次打车「福利中心」刷新活动 ID"
           );
         } else if (today.isSign === 1) {
-          lines.push("每日签到：今日已签");
+          lines.push("福利中心每日签到：今日已签");
           if (daily.continuousDays) {
-            lines.push("连续签到：" + daily.continuousDays + " 天");
+            lines[lines.length - 1] += "（连签 " + daily.continuousDays + " 天）";
           }
         } else {
           const result = await dacheApi(
@@ -618,11 +618,11 @@ async function checkin() {
             result.data.signResult === 1
           ) {
             gained = (result.data.award && result.data.award.amount) || 0;
-            lines.push("每日签到：+" + gained + " 里程");
+            lines.push("福利中心每日签到：+" + gained + " 里程");
             const continuousDays =
               result.data.continuousDays || daily.continuousDays;
             if (continuousDays) {
-              lines.push("连续签到：" + continuousDays + " 天");
+              lines[lines.length - 1] += "（连签 " + continuousDays + " 天）";
             }
           } else {
             partial = true;
@@ -657,7 +657,7 @@ async function checkin() {
             : null;
         if (calData && calData.today_signed && growthValue !== null) {
           lines.push(
-            "成长值：已签（连签 " +
+            "会员成长值签到：已签（连签 " +
               calData.continuity_days +
               " 天）" +
               (growthValue ? "，领取 +" + growthValue : "")
@@ -665,11 +665,11 @@ async function checkin() {
         } else {
           partial = true;
           lines.push(
-            "成长值：没完成，打开「我的」点头像旁的会员等级刷新抓取"
+            "会员成长值签到：没完成，打开「我的」点头像旁的会员等级刷新抓取"
           );
         }
       } else {
-        lines.push("成长值：未抓取，打开「我的」点头像旁的会员等级即可");
+        lines.push("会员成长值签到：未抓取，打开「我的」点头像旁的会员等级即可");
       }
     } catch (e) {
       partial = true;
