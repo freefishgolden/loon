@@ -37,7 +37,11 @@ function summarize(data) {
   if (msg) parts.push(String(msg));
   if (code !== undefined) parts.push("code=" + code);
   if (!parts.length) parts.push(text.slice(0, 120));
-  var already = /已领|已经领取|重复|already/i.test(String(msg || ""));
+  // 2027-01-01 实测：今早已领成功后重复 drawCoupon，服务端 msg 为「活动火爆」类文案，
+  // 属今日已领/限流提示而非真失败，按已领报并如实带上 msg。
+  var msgText = String(msg || "");
+  var hardFail = /未登录|登录失效|登录过期|凭证|token|活动已结束|活动结束|已结束|不存在|参数错误|风控|验证码|验证失败/i.test(msgText);
+  var already = !hardFail && /活动火爆|已领取|已领|已经领取|重复|明日再来|明天再来|今日已|already|claimed/i.test(msgText);
   return {
     ok: success,
     title: success ? (already ? "今日已领" : "领券成功") : (already ? "今日已领" : "领券失败"),
