@@ -1,0 +1,14 @@
+#!name = 美团每日领券
+#!desc = 每天 8:30 自动领券并通知领券结果。首次在美团主 App 手动领一次存请求（我的→会员中心→普通会员权益→每日领券），凭证 key 与上游版一致，换装不用重新抓包。
+#!author = Muse
+#!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/8d/a7/7a/8da77abf-ab16-05f2-9968-4664e0376795/AppIcon-0-0-1x_U007emarketing-0-0-0-7-0-0-sRGB-85-220.png/256x256bb.jpg
+#!date = 2027-01-01
+#!tag = 签到脚本
+#!loon_version=3.5.5
+
+[Script]
+request if ${url} ~= /^https:\/\/market\.waimai\.meituan\.com\/rights\/memberLevelRights\/drawCoupon/i then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/meituan-coupon-sign.js") with tag="MeituanCoupon-save", timeout=10, requires_body=true
+cron "30 8 * * *" then script("https://raw.githubusercontent.com/freefishgolden/loon/main/checkin/meituan-coupon-sign.js") with tag="MeituanCoupon", timeout=30
+
+[Mitm]
+hostname = market.waimai.meituan.com
