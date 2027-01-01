@@ -57,7 +57,13 @@ if (typeof $request !== "undefined" && $request && $request.url) {
     $notification.post("美团领券", "还没存请求", "先在美团主 App 手动领一次（我的→会员中心→普通会员权益→每日领券）");
     $done();
   } else {
-    var r = JSON.parse(raw);
+    var r = null;
+    try { r = JSON.parse(raw); } catch (e) {}
+    if (!r || !r.url) {
+      $notification.post("美团领券", "存的请求损坏", "先在美团主 App 手动领一次重新保存（我的→会员中心→普通会员权益→每日领券）");
+      $done();
+      return;
+    }
     $httpClient.post({ url: r.url, headers: r.headers, body: r.body, timeout: 15000, node: "DIRECT" }, function (e, resp, data) {
       if (e) {
         $notification.post("美团领券", "领券失败", "网络错误：" + String(e));
