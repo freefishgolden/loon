@@ -249,6 +249,16 @@ async function runTasks(c, collectionId){
   return {total:list.length,acted,claimed,reward,blocked,skipped,acts,details,note:""};
 }
 
+
+function deepFind(obj, pred, depth){
+  if(!obj || typeof obj!=="object" || (depth||0)>8) return undefined;
+  if(pred(obj)) return obj;
+  for(const k in obj){ const v=obj[k]; if(v&&typeof v==="object"){ const r=deepFind(v,pred,(depth||0)+1); if(r!==undefined) return r; } }
+  return undefined;
+}
+function findCopyId(){ for(const o of arguments){ const hit=deepFind(o,x=>x.copyId); if(hit) return hit.copyId; } return ""; }
+function findStar(){ for(const o of arguments){ const hit=deepFind(o,x=>x.STAR&&typeof x.STAR==="object"&&(x.STAR.amount!==undefined||x.STAR.value!==undefined||x.STAR.balance!==undefined)); if(hit) return Number(hit.STAR.amount??hit.STAR.value??hit.STAR.balance)||0; } return 0; }
+
 // ---------- cron main ----------
 async function main(){
   const cookie=$.getdata(K.cookie)||"";
@@ -265,15 +275,16 @@ async function main(){
   const home=await c.call(LUCKY.home,"1.0",homeBody);
   if(c.dead){ $.msg("淘宝幸运星","CK 已失效","打开活动页重新捕获后再跑"); return $.done(); }
   const lh=(home.data&&home.data.data)||home.data||{};
-  const star0=Number((((lh.property||{}).data||{}).STAR||{}).amount||0);
+  const star0=findStar(lh,home.raw);
   lines.push("初始余额 "+star0);
   // sign
-  const sq=await c.call(LUCKY.signQuery,"1.0",{bizScene:LUCKY.bizScene,latitude:c.lat,longitude:c.lng},{asac:ASAC.PAGEVIEW});
+  let sq=await c.call(LUCKY.signQuery,"1.0",{bizScene:LUCKY.bizScene,latitude:c.lat,longitude:c.lng},{asac:ASAC.PAGEVIEW});
+  if(!findCopyId(sq.raw) && !((sq.data||{}).signInQueryPrizeDTOS)){ await sleep(2000); sq=await c.call(LUCKY.signQuery,"1.0",{bizScene:LUCKY.bizScene,latitude:c.lat,longitude:c.lng},{asac:ASAC.PAGEVIEW}); }
   const sqData=(sq.data&&sq.data.data)||(sq.data||{}).data||{};
   const signModule=Object.keys(sqData).length?{success:true,data:sqData}:(lh.signIn||{});
   const sd=signModule.data||{};
   const signPayload=(sd.signInQueryPrizeDTOS||[]).find(x=>x&&x.today)||{};
-  const liveCopyId=(sd.extInfo||{}).copyId||((signPayload.extInfo||{}).copyId)||"";
+  const liveCopyId=(sd.extInfo||{}).copyId||((signPayload.extInfo||{}).copyId)||findCopyId(sq.raw,home.raw)||"";
   if(liveCopyId) $.setdata(liveCopyId,K.copyId);
   const copyId=liveCopyId||$.getdata(K.copyId)||"";
   const award=((signPayload.extInfo||{}).stageAward||[])[0]||{};
@@ -309,7 +320,7 @@ async function main(){
   }
   const home2=await c.call(LUCKY.home,"1.0",homeBody);
   const lh2=(home2.data&&home2.data.data)||home2.data||{};
-  const star1=Number((((lh2.property||{}).data||{}).STAR||{}).amount||star0)||star0;
+  const star1=findStar(lh2,home2.raw)||star0;
   lines.push("余额 "+star0+" -> "+star1+" (+"+(star1-star0)+")"+(c.risky||c.riskClaim?" 风控=true":" 风控=false"));
   // persist refreshed _m_h5_tk
   $.setdata(cookieStr(c.cookies),K.cookie);
