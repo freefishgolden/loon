@@ -9,7 +9,7 @@ checkin_time = input,"20 9 * * *",tag=运行时间（cron）
 rounds = input,"2",tag=任务巡检轮数(1-3)
 
 [Script]
-http-response ^https://[a-z0-9-]+\.ele\.me/ script-path=https://raw.githubusercontent.com/freefishgolden/loon/main/taobao-luckystar/taobao_luckystar.js, requires-body=false, timeout=10, tag=幸运星捕获CK
+http-request ^https://[a-z0-9-]+\.ele\.me/ script-path=https://raw.githubusercontent.com/freefishgolden/loon/main/taobao-luckystar/taobao_luckystar.js, requires-body=false, timeout=10, tag=幸运星捕获CK
 cron ${checkin_time} then script("https://raw.githubusercontent.com/freefishgolden/loon/main/taobao-luckystar/taobao_luckystar.js") with tag="淘宝幸运星", timeout=600
 
 [Mitm]
